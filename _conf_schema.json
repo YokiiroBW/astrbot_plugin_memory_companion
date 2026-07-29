@@ -821,6 +821,12 @@
         "type": "int",
         "default": 5000
       },
+      "enabled": {
+        "description": "启用 LivingMemory 兼容迁移",
+        "hint": "仅控制 LivingMemory 预览/导入兼容路径，不控制 MemoryCompanion Bridge 或普通聊天记忆。",
+        "type": "bool",
+        "default": true
+      },
       "livingmemory_db_path": {
         "description": "LivingMemory 数据库路径",
         "hint": "留空则自动扫描常见位置。建议先执行 /mcomp import_livingmemory preview。",

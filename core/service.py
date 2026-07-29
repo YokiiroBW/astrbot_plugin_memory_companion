@@ -3285,6 +3285,14 @@ class MemoryCompanionService:
         }
 
     async def import_livingmemory(self, *, configured_path: str = "") -> dict[str, Any]:
+        if not self.config.livingmemory_migration_enabled():
+            return {
+                "imported": 0,
+                "skipped": 0,
+                "disabled": True,
+                "state": "local_only",
+                "reason": "livingmemory_migration_disabled",
+            }
         if self.config.bool("maintenance.backup_before_import", True):
             backup = self.store.backup(".before_livingmemory_import")
             logger.info("[MemoryCompanion] LivingMemory 导入前已备份数据库: %s", backup)
@@ -6092,9 +6100,11 @@ class MemoryCompanionService:
             )
 
     def companion_coordination_status(self) -> dict[str, Any]:
-        bridge_enabled = self.config.bool("private_companion_bridge.enabled", True)
+        bridge_enabled = self.config.bridge_enabled()
         return {
             "available": True,
+            "state": "ready" if bridge_enabled else "local_only",
+            "degraded": False,
             "schedule_fast_context": bridge_enabled and self.config.bool(
                 "private_companion_bridge.schedule_fast_context_enabled",
                 True,
