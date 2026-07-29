@@ -1814,8 +1814,8 @@ class MemoryStore:
             params.append(clean_text(group_id, 120))
         node = clean_text(node, 160)
         if node:
-            where += " AND (s.label LIKE ? OR t.label LIKE ?)"
-            like = f"%{node}%"
+            where += " AND (s.label LIKE ? ESCAPE '\\' OR t.label LIKE ? ESCAPE '\\')"
+            like = self._like_pattern(node)
             params.extend([like, like])
         with self._lock:
             rows = self._conn.execute(
@@ -1880,8 +1880,8 @@ class MemoryStore:
         if group_id:
             scope_filter += " AND (n.group_id='' OR n.group_id=?)"
             params.append(group_id)
-        like_sql = " OR ".join(["lower(n.label) LIKE ?" for _ in cleaned_terms])
-        like_params = [f"%{term}%" for term in cleaned_terms]
+        like_sql = " OR ".join(["lower(n.label) LIKE ? ESCAPE '\\'" for _ in cleaned_terms])
+        like_params = [self._like_pattern(term) for term in cleaned_terms]
         with self._lock:
             matched = self._conn.execute(
                 f"""
@@ -3705,11 +3705,11 @@ class MemoryStore:
         if not include_pending:
             where += " AND review_status != 'pending'"
         if query:
-            like = f"%{clean_text(query, 500)}%"
+            like = self._like_pattern(query)
             where += (
-                " AND (id LIKE ? OR content LIKE ? OR evidence LIKE ? OR subject_id LIKE ?"
-                " OR subject_name LIKE ? OR object_id LIKE ? OR object_name LIKE ?"
-                " OR session_id LIKE ? OR group_id LIKE ?)"
+                " AND (id LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR evidence LIKE ? ESCAPE '\\' OR subject_id LIKE ? ESCAPE '\\'"
+                " OR subject_name LIKE ? ESCAPE '\\' OR object_id LIKE ? ESCAPE '\\' OR object_name LIKE ? ESCAPE '\\'"
+                " OR session_id LIKE ? ESCAPE '\\' OR group_id LIKE ? ESCAPE '\\')"
             )
             params.extend([like] * 9)
         if memory_type:
@@ -3735,8 +3735,8 @@ class MemoryStore:
             params.append(clean_text(group_id, 120))
         if entity_id:
             entity = clean_text(entity_id, 120)
-            where += " AND (subject_id=? OR object_id=? OR group_id=? OR session_id LIKE ?)"
-            params.extend([entity, entity, entity, f"%{entity}%"])
+            where += " AND (subject_id=? OR object_id=? OR group_id=? OR session_id LIKE ? ESCAPE '\\')"
+            params.extend([entity, entity, entity, self._like_pattern(entity)])
         with self._lock:
             rows = self._conn.execute(
                 f"""
@@ -3778,12 +3778,12 @@ class MemoryStore:
                     MAX(COALESCE(NULLIF(occurred_at, ''), created_at)) AS latest_at
                 FROM memories
                 WHERE scope='private' AND session_id!=''
-                  AND (subject_id=? OR object_id=? OR session_id LIKE ?)
+                  AND (subject_id=? OR object_id=? OR session_id LIKE ? ESCAPE '\\')
                 GROUP BY session_id
                 ORDER BY native_count DESC, total_count DESC, latest_at DESC
                 LIMIT 64
                 """,
-                (user_id, user_id, f"%{user_id}%"),
+                (user_id, user_id, self._like_pattern(user_id)),
             ).fetchall()
         for row in rows:
             parsed_scope, parsed_target = parse_scope_from_session(clean_text(row["session_id"], 200))

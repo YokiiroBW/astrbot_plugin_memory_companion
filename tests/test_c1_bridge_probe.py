@@ -41,20 +41,21 @@ def test_probe_returns_ready_contract_snapshot_without_plugin_or_database_access
     assert result["max_payload_bytes"] == bot_personal_contract.BOT_PERSONAL_MAX_PAYLOAD_BYTES
 
 
-def test_probe_returns_stable_degraded_shape_when_contract_self_check_fails(monkeypatch):
+def test_probe_returns_stable_negative_shape_when_contract_self_check_fails(monkeypatch):
     monkeypatch.setattr(bot_personal_contract, "contract_self_check", lambda: ["contract_fingerprint_stale: hidden"])
 
     result = MemoryCompanionBridge(_PluginMustNotBeTouched()).probe_bot_personal_memory_capabilities()
 
     assert result["available"] is False
-    assert result["state"] == "degraded"
+    assert result["state"] == "negative"
+    assert result["capability_state"] == "negative"
     assert result["degraded"] is True
     assert "contract_self_check_failed" in result["warnings"]
     assert "contract_fingerprint_stale" in result["warnings"]
     assert "hidden" not in result["warnings"]
 
 
-def test_probe_converts_contract_check_exception_to_degraded_result(monkeypatch):
+def test_probe_converts_contract_check_exception_to_negative_result(monkeypatch):
     def broken_check():
         raise RuntimeError("raw prompt, user identity, session content, database object")
 
@@ -63,7 +64,8 @@ def test_probe_converts_contract_check_exception_to_degraded_result(monkeypatch)
     result = MemoryCompanionBridge(_PluginMustNotBeTouched()).probe_bot_personal_memory_capabilities()
 
     assert result["available"] is False
-    assert result["state"] == "degraded"
+    assert result["state"] == "negative"
+    assert result["capability_state"] == "negative"
     assert result["degraded"] is True
     assert result["warnings"] == ["contract_self_check_exception"]
     assert all(secret not in str(result) for secret in ("raw prompt", "user identity", "database object"))

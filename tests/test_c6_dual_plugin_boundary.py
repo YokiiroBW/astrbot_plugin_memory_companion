@@ -225,10 +225,10 @@ class C6DualPluginBoundaryTests(unittest.TestCase):
         self.assertTrue(unavailable["pending"])
         self.assertEqual("bridge_method_unavailable", unavailable["error_code"])
 
-    def test_capability_probe_failure_keeps_degraded_contract_fields(self):
+    def test_capability_probe_failure_keeps_negative_contract_fields(self):
         with patch.object(bot_personal_contract, "capability_descriptor", side_effect=RuntimeError("boom")):
             result = MemoryCompanionBridge(object()).probe_capability_snapshot()
-        self.assertEqual("degraded", result["capability_state"])
+        self.assertEqual("negative", result["capability_state"])
         self.assertTrue(result["degraded"])
         self.assertFalse(result["available"])
         self.assertEqual("contract_descriptor_exception", result["error_code"])
