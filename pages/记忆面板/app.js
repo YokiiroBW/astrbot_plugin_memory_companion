@@ -192,6 +192,8 @@ const state = {
   historicalChatPreviewSource: "",
   historicalChatBatchId: "",
   historicalChatPollTimer: 0,
+  historicalChatPollAttempts: 0,
+  historicalChatPollStartedAt: 0,
   historicalChatFile: null,
   conversationImportSource: "qq",
   qqHistoryCapabilities: null,
@@ -5607,7 +5609,16 @@ async function refreshHistoricalChatStatus() {
 
 function scheduleHistoricalChatPoll() {
   stopHistoricalChatPoll();
+  state.historicalChatPollAttempts = 0;
+  state.historicalChatPollStartedAt = Date.now();
   state.historicalChatPollTimer = window.setInterval(() => {
+    state.historicalChatPollAttempts += 1;
+    const elapsed = Date.now() - state.historicalChatPollStartedAt;
+    if (state.historicalChatPollAttempts > 120 || elapsed > 10 * 60 * 1000) {
+      stopHistoricalChatPoll();
+      showToast("历史导入轮询已达到上限，请手动刷新任务状态", "error");
+      return;
+    }
     refreshHistoricalChatStatus().catch(() => stopHistoricalChatPoll());
   }, 3000);
 }
@@ -5615,6 +5626,7 @@ function scheduleHistoricalChatPoll() {
 function stopHistoricalChatPoll() {
   if (state.historicalChatPollTimer) window.clearInterval(state.historicalChatPollTimer);
   state.historicalChatPollTimer = 0;
+  state.historicalChatPollStartedAt = 0;
 }
 
 function historicalChatSegmentStatusLabel(value) {

@@ -14,6 +14,8 @@ from .models import EntityRef, MemoryRecord, clean_text, json_dumps, json_loads,
 
 
 class MemoryStore:
+    EMBEDDING_CANDIDATE_CACHE_MAX = 64
+
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1421,14 +1423,14 @@ class MemoryStore:
             self._conn.commit()
         return row_id
 
-    async def list_identities(self, limit: int = 1000) -> list[dict[str, Any]]:
-        return await asyncio.to_thread(self._list_identities_sync, limit)
+    async def list_identities(self, limit: int = 1000, *, offset: int = 0) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._list_identities_sync, limit, offset)
 
-    def _list_identities_sync(self, limit: int) -> list[dict[str, Any]]:
+    def _list_identities_sync(self, limit: int, offset: int) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM identities ORDER BY updated_at DESC LIMIT ?",
-                (max(1, int(limit)),),
+                "SELECT * FROM identities ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+                (max(1, int(limit)), max(0, int(offset))),
             ).fetchall()
         result: list[dict[str, Any]] = []
         for row in rows:
@@ -1563,6 +1565,8 @@ class MemoryStore:
         scope: str = "",
         session_id: str = "",
         group_id: str = "",
+        *,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         return await asyncio.to_thread(
             self._list_relationships_sync,
@@ -1571,6 +1575,7 @@ class MemoryStore:
             scope,
             session_id,
             group_id,
+            offset,
         )
 
     def _list_relationships_sync(
@@ -1580,6 +1585,7 @@ class MemoryStore:
         scope: str,
         session_id: str,
         group_id: str,
+        offset: int,
     ) -> list[dict[str, Any]]:
         params: list[Any] = []
         where = "1=1"
@@ -1601,9 +1607,9 @@ class MemoryStore:
                 SELECT * FROM relationship_edges
                 WHERE {where}
                 ORDER BY updated_at DESC
-                LIMIT ?
+                LIMIT ? OFFSET ?
                 """,
-                params + [max(1, int(limit))],
+                params + [max(1, int(limit)), max(0, int(offset))],
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -2684,8 +2690,17 @@ class MemoryStore:
         scope: str = "",
         session_id: str = "",
         entity_id: str = "",
+        *,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
-        return await asyncio.to_thread(self._recent_timeline_sync, limit, scope, session_id, entity_id)
+        return await asyncio.to_thread(
+            self._recent_timeline_sync,
+            limit,
+            scope,
+            session_id,
+            entity_id,
+            offset,
+        )
 
     def _recent_timeline_sync(
         self,
@@ -2693,6 +2708,7 @@ class MemoryStore:
         scope: str,
         session_id: str,
         entity_id: str,
+        offset: int,
     ) -> list[dict[str, Any]]:
         params: list[Any] = []
         where = "1=1"
@@ -2711,9 +2727,9 @@ class MemoryStore:
                 SELECT * FROM timeline
                 WHERE {where}
                 ORDER BY occurred_at DESC, created_at DESC
-                LIMIT ?
+                LIMIT ? OFFSET ?
                 """,
-                params + [max(1, int(limit))],
+                params + [max(1, int(limit)), max(0, int(offset))],
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -3660,6 +3676,7 @@ class MemoryStore:
         self,
         *,
         limit: int = 50,
+        offset: int = 0,
         include_pending: bool = True,
         query: str = "",
         memory_type: str = "",
@@ -3674,6 +3691,7 @@ class MemoryStore:
         return await self._run_recoverable_database_operation(
             self._list_memories_sync,
             limit,
+            offset,
             include_pending,
             query,
             memory_type,
@@ -3689,6 +3707,7 @@ class MemoryStore:
     def _list_memories_sync(
         self,
         limit: int,
+        offset: int,
         include_pending: bool,
         query: str,
         memory_type: str,
@@ -3743,9 +3762,9 @@ class MemoryStore:
                 SELECT * FROM memories
                 WHERE {where}
                 ORDER BY occurred_at DESC, created_at DESC
-                LIMIT ?
+                LIMIT ? OFFSET ?
                 """,
-                params + [max(1, int(limit))],
+                params + [max(1, int(limit)), max(0, int(offset))],
             ).fetchall()
         return [MemoryRecord.from_row(row) for row in rows]
 
@@ -5243,6 +5262,8 @@ class MemoryStore:
             result.append((MemoryRecord.from_row(row), vector, clean_text(row["embedding_text_hash"], 80)))
         with self._lock:
             self._embedding_candidate_cache[cache_key] = result
+            while len(self._embedding_candidate_cache) > self.EMBEDDING_CANDIDATE_CACHE_MAX:
+                self._embedding_candidate_cache.pop(next(iter(self._embedding_candidate_cache)), None)
         return deepcopy(result)
 
     async def list_memories_missing_embeddings(

@@ -2444,9 +2444,13 @@ class MemoryCompanionService:
         provider_id = clean_text(provider_id, 160)
         indexed = 0
         try:
+            batch_size = max(
+                1,
+                min(200, self.config.int("retrieval.embedding_backfill_batch_size", 50)),
+            )
             records = await self.store.list_memories_missing_embeddings(
                 provider_id=provider_id,
-                limit=self.config.int("retrieval.embedding_backfill_batch_size", 50),
+                limit=batch_size,
                 include_pending=self.config.bool("retrieval.embedding_index_pending", False),
             )
             for record in records:
