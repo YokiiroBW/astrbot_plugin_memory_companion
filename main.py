@@ -16,7 +16,7 @@ from .core.models import json_dumps
 from .core.service import MemoryCompanionService
 
 PLUGIN_NAME = "astrbot_plugin_memory_companion"
-PLUGIN_VERSION = "1.6.7"
+PLUGIN_VERSION = "1.6.8"
 
 _ACTIVE_BRIDGE: MemoryCompanionBridge | None = None
 
@@ -38,7 +38,7 @@ def _prepare_data_dir() -> Path:
 @register(
     "MemoryCompanion",
     "menglimi",
-    "我会牢牢记住你：结构化长期记忆、共同自我时间线和关系隔离。",
+    "雪色的记忆插件-聊天侧：结构化长期记忆、共同自我时间线和关系隔离。",
     PLUGIN_VERSION,
     "https://github.com/menglimi/astrbot_plugin_memory_companion",
 )
@@ -67,7 +67,7 @@ class MemoryCompanionPlugin(Star):
         _ACTIVE_BRIDGE = self.memory_companion if self.service.config.bridge_enabled() else None
         self._register_page_api_if_available()
 
-        logger.info("[MemoryCompanion] 我会牢牢记住你 已启动，数据目录=%s", self.service.data_dir)
+        logger.info("[MemoryCompanion] 雪色的记忆插件-聊天侧 已启动，数据目录=%s", self.service.data_dir)
 
     def bot_personal_capability_status(self) -> dict[str, Any]:
         return dict(self.bot_personal_capabilities)
@@ -345,4 +345,4 @@ class MemoryCompanionPlugin(Star):
         if _ACTIVE_BRIDGE is self.memory_companion:
             _ACTIVE_BRIDGE = None
         await self.service.aclose()
-        logger.info("[MemoryCompanion] 我会牢牢记住你 已停止")
+        logger.info("[MemoryCompanion] 雪色的记忆插件-聊天侧 已停止")

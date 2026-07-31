@@ -2145,7 +2145,7 @@ class MemoryCompanionService:
         payload.update(
             {
                 "available": True,
-                "display_name": "我会牢牢记住你",
+                "display_name": "雪色的记忆插件-聊天侧",
                 "plugin_name": "astrbot_plugin_memory_companion",
                 "counted_in_private_companion_budget": False,
                 "note": "仅展示记忆插件自身模型消耗，不计入陪伴插件每日 Token 限额。",

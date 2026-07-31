@@ -16,7 +16,7 @@ class MemoryCompanionCommandHandler:
         sleep = self.service.sleep_status()
         by_scope = ", ".join(f"{key or 'unknown'}={value}" for key, value in stats["by_scope"].items()) or "none"
         return (
-            "我会牢牢记住你：运行中\n"
+            "雪色的记忆插件-聊天侧：运行中\n"
             f"版本：{self.version}\n"
             f"记忆：{stats['total_memories']} 条，稳定 {stats['stable_memories']} 条\n"
             f"身份：{stats['identities']} 个；关系边：{stats['relationships']} 条；自我时间线：{stats['timeline_events']} 条\n"
@@ -414,7 +414,7 @@ class MemoryCompanionCommandHandler:
 
     def help(self) -> str:
         return (
-            "我会牢牢记住你命令：\n"
+            "雪色的记忆插件-聊天侧命令：\n"
             "主入口 /mcomp。\n"
             "/mcomp status\n"
             "/mcomp search 关键词\n"
