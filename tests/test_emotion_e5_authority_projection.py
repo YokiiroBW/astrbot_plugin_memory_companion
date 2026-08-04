@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+import unittest
+
+from core.bridge import sanitize_companion_relationship_projection
+from core.models import SessionContext
+from core.service import MemoryCompanionService
+
+
+def projection() -> dict:
+    return {
+        "schema_version": "chat.relationship_projection.v1",
+        "authority": "private_companion.relationship_score",
+        "read_only": True,
+        "score": 205,
+        "phase_key": "acquaintance",
+        "phase_label": "初识",
+        "tone": "友好",
+        "address_level": "中性",
+        "proactive_care_limit": 0,
+        "soft_behaviors": {
+            "allow_playful_jokes": False,
+            "allow_followup": True,
+            "allow_memory_mention": False,
+            "allow_daily_care": False,
+        },
+        "current_interaction": {
+            "expression_band": "hurt",
+            "label": "受伤",
+            "source": "automatic",
+            "reason": "hurt_event",
+            "manual_override": False,
+            "dynamics_version": "interaction_dynamics.v1",
+            "recovery_band": "recovering",
+            "expires_at": 2000.0,
+            "projection_revision": 2,
+        },
+    }
+
+
+class EmotionE5AuthorityProjectionTests(unittest.TestCase):
+    def test_memory_consumes_bounded_dynamics_without_becoming_authority(self) -> None:
+        accepted = sanitize_companion_relationship_projection(projection())
+        self.assertEqual("accepted", accepted["status"])
+        ctx = SessionContext(scope="private")
+        event = SimpleNamespace(private_companion_context={"relationship_projection": projection()})
+        MemoryCompanionService._apply_companion_relationship_projection(ctx, event=event)
+        self.assertEqual("private_companion.relationship_score", ctx.relationship_authority_source)
+        self.assertEqual("interaction_dynamics.v1", ctx.companion_interaction_dynamics_version)
+        self.assertEqual("recovering", ctx.companion_interaction_recovery_band)
+
+    def test_invalid_dynamics_fail_closed(self) -> None:
+        hostile = projection()
+        hostile["current_interaction"]["expires_at"] = "NaN"
+        self.assertEqual("invalid", sanitize_companion_relationship_projection(hostile)["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()
