@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-COMPANION_ROOT = Path(__file__).resolve().parents[2] / "astrbot_plugin_private_companion-main" / "astrbot_plugin_private_companion-main"
+COMPANION_ROOT = Path(__file__).resolve().parents[2] / "companion"
 if str(COMPANION_ROOT) not in sys.path:
     sys.path.insert(0, str(COMPANION_ROOT))
 

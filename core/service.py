@@ -23,7 +23,11 @@ from .astrbot_compat import (
     remove_temp_text,
     sanitize_request_history,
 )
-from .bridge import serialize_memory
+from .bridge import (
+    sanitize_companion_expression_decision,
+    sanitize_companion_relationship_projection,
+    serialize_memory,
+)
 from .bot_personal_dto import (
     BotPersonalArchiveDTO,
     BotPersonalValidationError,
@@ -35,6 +39,8 @@ from .chat_import import HistoricalChatImporter
 from .classifier import MemoryClassifier
 from .config import ConfigView
 from .context_orchestrator import RetrievalIntent, RetrievalIntentBuilder
+from .emotion_event_contract import normalize_emotion_event
+from .emotion_targeting import memory_emotion_refs
 from .identity import IdentityResolver, looks_like_command, maybe_await, normalize_session_context_fields, session_target_id
 from .importance import ImportanceEvaluator
 from .injection import (
@@ -65,6 +71,14 @@ from .visibility import VisibilityPolicy
 
 
 LOCAL_TZ = ZoneInfo("Asia/Shanghai")
+
+USER_MEMORY_SUMMARY_VERSION = "memory.user_memory_summary.v1"
+_USER_MEMORY_PROFILE_TYPES = frozenset({"user_profile", "user_habit", "manual_memory"})
+_USER_MEMORY_PREFERENCE_TYPES = frozenset({"user_preference"})
+_USER_MEMORY_RELATIONSHIP_TYPES = frozenset({"relationship_claim", "relationship_phase_summary"})
+_USER_MEMORY_CONVERSATION_TYPES = frozenset(
+    {"conversation_event", "conversation_summary", "important_event", "memory_decay_summary", "self_action"}
+)
 
 
 _RECENT_FACT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -387,6 +401,8 @@ class MemoryCompanionService:
     async def handle_llm_request(self, event: Any, req: Any) -> None:
         ctx = await self.identity.resolve_event_context(event)
         self._sanitize_session_context_message_text(ctx)
+        self._apply_companion_relationship_projection(ctx, event=event, req=req)
+        self._apply_companion_expression_decision(ctx, event=event, req=req)
         self._apply_private_companion_preferred_address(ctx, req=req, event=event)
         if self._private_companion_internal_generation_event(event):
             return
@@ -678,6 +694,52 @@ class MemoryCompanionService:
         )
 
     @staticmethod
+    def _apply_companion_relationship_projection(
+        ctx: SessionContext,
+        *,
+        event: Any = None,
+        req: Any = None,
+    ) -> None:
+        if ctx.scope != "private":
+            return
+        raw_projection: Any = None
+        for target in (event, req):
+            if target is None:
+                continue
+            for attr in (
+                "private_companion_context",
+                "companion_context",
+                "memory_companion_context",
+            ):
+                payload = getattr(target, attr, None)
+                if isinstance(payload, dict) and isinstance(payload.get("relationship_projection"), dict):
+                    raw_projection = payload.get("relationship_projection")
+                    break
+            if raw_projection is not None:
+                break
+        consumed = sanitize_companion_relationship_projection(raw_projection)
+        projection = consumed.get("projection") if isinstance(consumed, dict) else None
+        if not isinstance(projection, dict):
+            return
+        ctx.relationship_authority_source = "private_companion.relationship_score"
+        ctx.companion_relationship_score = int(projection.get("score") or 0)
+        ctx.companion_relationship_phase_key = clean_text(projection.get("phase_key"), 40)
+        ctx.companion_relationship_phase_label = clean_text(projection.get("phase_label"), 40)
+        ctx.companion_relationship_tone = clean_text(projection.get("tone"), 160)
+        ctx.companion_relationship_address_level = clean_text(projection.get("address_level"), 120)
+        interaction = projection.get("current_interaction")
+        if isinstance(interaction, dict):
+            ctx.companion_interaction_dynamics_version = clean_text(interaction.get("dynamics_version"), 48)
+            ctx.companion_interaction_band = clean_text(interaction.get("expression_band"), 24)
+            ctx.companion_interaction_recovery_band = clean_text(interaction.get("recovery_band"), 24)
+            try:
+                ctx.companion_interaction_expires_at = max(0.0, min(10**12, float(interaction.get("expires_at") or 0.0)))
+                ctx.companion_interaction_projection_revision = max(0, min(1000000, int(interaction.get("projection_revision") or 0)))
+            except (TypeError, ValueError):
+                ctx.companion_interaction_expires_at = 0.0
+                ctx.companion_interaction_projection_revision = 0
+
+    @staticmethod
     def _apply_private_companion_preferred_address(
         ctx: SessionContext,
         *,
@@ -696,6 +758,40 @@ class MemoryCompanionService:
             getattr(req, "_private_companion_preferred_address_locked", False)
             or getattr(event, "_private_companion_preferred_address_locked", False)
         )
+
+    @staticmethod
+    def _apply_companion_expression_decision(
+        ctx: SessionContext,
+        *,
+        event: Any = None,
+        req: Any = None,
+    ) -> None:
+        if ctx.scope != "private":
+            return
+        raw_decision: Any = None
+        for target in (req, event):
+            if target is None:
+                continue
+            candidate = getattr(target, "_private_companion_expression_decision", None)
+            if candidate is not None:
+                raw_decision = candidate
+                break
+        consumed = sanitize_companion_expression_decision(raw_decision)
+        decision = consumed.get("decision") if isinstance(consumed, dict) else None
+        if not isinstance(decision, dict):
+            return
+        ctx.companion_expression_contract = clean_text(decision.get("contract"), 80)
+        ctx.companion_expression_band = clean_text(decision.get("expression_band"), 40)
+        ctx.companion_expression_allowed_behaviors = tuple(decision.get("allowed_behaviors") or ())
+        ctx.companion_expression_safety_mode = clean_text(decision.get("safety_mode"), 60)
+        ctx.companion_expression_blocker = clean_text(decision.get("blocker"), 60)
+        ctx.companion_expression_reason_codes = tuple(decision.get("reason_codes") or ())
+        ctx.companion_expression_pacing = clean_text(decision.get("pacing"), 24)
+        ctx.companion_expression_directness = clean_text(decision.get("directness"), 24)
+        ctx.companion_expression_validation_style = clean_text(decision.get("validation_style"), 24)
+        ctx.companion_expression_self_disclosure = clean_text(decision.get("self_disclosure"), 24)
+        ctx.companion_expression_humor_mode = clean_text(decision.get("humor_mode"), 24)
+        ctx.companion_expression_topic_initiative = clean_text(decision.get("topic_initiative"), 24)
 
     def _sanitize_visible_timeline_text(self, text: Any) -> str:
         cleaned = clean_text(text, 1200)
@@ -984,6 +1080,127 @@ class MemoryCompanionService:
                 "summary": f"Bot Personal archive reference [{record.memory_type}]",
             })
         return {"ok": True, "read_only": True, "state": "ready", "degraded": False, "pending": False, "items": items[:max(1, min(100, int(limit or 10)))]}
+
+    async def read_user_memory_summary(
+        self,
+        user_id: str,
+        *,
+        session_id: str = "",
+        limit: int = 6,
+    ) -> dict[str, Any]:
+        """Return a bounded, content-free Memory workspace projection for one user.
+
+        Companion remains the authority for relationship and interaction state.
+        This method only reports exact-user Memory categories and opaque, redacted
+        anchors that can be used to open the Memory workspace.
+        """
+
+        identity = clean_text(user_id, 120)
+        requested_session = clean_text(session_id, 200)
+        base = self._user_memory_summary_base(identity, requested_session)
+        if not identity:
+            return {**base, "error_code": "missing_user_id"}
+        if requested_session and session_target_id(requested_session, "private") != identity:
+            return {**base, "error_code": "session_identity_mismatch"}
+        try:
+            bridge_enabled = self.config.bridge_enabled()
+        except Exception:
+            return {**base, "error_code": "bridge_config_unavailable"}
+        if bridge_enabled is not True:
+            return {**base, "error_code": "bridge_disabled"}
+        store = getattr(self, "store", None)
+        reader = getattr(store, "read_user_memory_summary_records", None)
+        if not callable(reader):
+            return {**base, "error_code": "store_unavailable"}
+        try:
+            safe_limit = max(1, min(8, int(limit or 6)))
+        except (TypeError, ValueError, OverflowError):
+            safe_limit = 6
+        try:
+            raw = await reader(identity, session_id=requested_session, limit=safe_limit)
+        except Exception:
+            return {**base, "error_code": "store_query_failed"}
+        if not isinstance(raw, dict):
+            return {**base, "error_code": "invalid_store_response"}
+
+        type_counts = raw.get("type_counts") if isinstance(raw.get("type_counts"), dict) else {}
+        counts = {"profile": 0, "preference": 0, "relationship": 0, "private_conversation": 0, "other": 0, "total": 0}
+        for memory_type, value in type_counts.items():
+            try:
+                count = max(0, int(value))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            counts[self._user_memory_category(memory_type)] += count
+            counts["total"] += count
+
+        summaries: list[dict[str, Any]] = []
+        records = raw.get("records") if isinstance(raw.get("records"), list) else []
+        for record in records[:safe_limit]:
+            if not isinstance(record, MemoryRecord):
+                continue
+            memory_type = clean_text(record.memory_type, 80)
+            category = self._user_memory_category(memory_type)
+            summaries.append(
+                {
+                    "category": category,
+                    "memory_type": memory_type,
+                    "occurred_at": clean_text(record.occurred_at or record.created_at, 80),
+                    "summary": f"{self._user_memory_category_label(category)}（内容已脱敏）",
+                    "content_redacted": True,
+                    "truncated": True,
+                }
+            )
+        return {
+            **base,
+            "ok": True,
+            "state": "ready",
+            "degraded": False,
+            "pending": False,
+            "counts": counts,
+            "summaries": summaries,
+        }
+
+    @staticmethod
+    def _user_memory_summary_base(user_id: str, session_id: str) -> dict[str, Any]:
+        return {
+            "contract": USER_MEMORY_SUMMARY_VERSION,
+            "ok": False,
+            "read_only": True,
+            "state": "degraded",
+            "degraded": True,
+            "pending": True,
+            "user_id": user_id,
+            "session_id": session_id,
+            "counts": {"profile": 0, "preference": 0, "relationship": 0, "private_conversation": 0, "other": 0, "total": 0},
+            "summaries": [],
+            "workspace": {
+                "kind": "memory_user_workspace",
+                "route_hint": "user_memory",
+                "user_id": user_id,
+            },
+        }
+
+    @staticmethod
+    def _user_memory_category(memory_type: Any) -> str:
+        normalized = clean_text(memory_type, 80).lower()
+        if normalized in _USER_MEMORY_PROFILE_TYPES:
+            return "profile"
+        if normalized in _USER_MEMORY_PREFERENCE_TYPES:
+            return "preference"
+        if normalized in _USER_MEMORY_RELATIONSHIP_TYPES:
+            return "relationship"
+        if normalized in _USER_MEMORY_CONVERSATION_TYPES:
+            return "private_conversation"
+        return "other"
+
+    @staticmethod
+    def _user_memory_category_label(category: str) -> str:
+        return {
+            "profile": "用户画像记忆",
+            "preference": "用户偏好记忆",
+            "relationship": "关系线索记忆",
+            "private_conversation": "私聊连续性记忆",
+        }.get(category, "其他用户记忆")
 
     async def read_bot_profile(
         self,
@@ -1475,7 +1692,7 @@ class MemoryCompanionService:
                 break
         return open_loops
 
-    def _detect_and_queue_emotional_events(
+    async def _detect_and_queue_emotional_events(
         self,
         ctx: SessionContext,
         results: list[Any],
@@ -1518,6 +1735,9 @@ class MemoryCompanionService:
                 mood_hint = "柔软"
             if not event_type:
                 continue
+            refs = memory_emotion_refs(memory, ctx)
+            if refs is None:
+                continue
             # Mood resonance check: if Bot is already in a contrasting mood, dampen the drift
             if companion_bot_mood:
                 mood_lower = companion_bot_mood.strip().lower()
@@ -1529,23 +1749,49 @@ class MemoryCompanionService:
             event_id = hashlib.sha1(
                 f"{ctx.session_id}|{event_key}|{memory.id}|{event_type}".encode("utf-8", errors="ignore")
             ).hexdigest()[:20]
-            events.append({
-                "id": f"emo_{event_id}",
-                "ts": now,
+            event = normalize_emotion_event({
+                "event_id": f"emo_{event_id}",
+                "trace_id": f"etr_{event_id}",
+                "producer_plugin": "memory_companion",
+                "origin_kind": "memory_recall",
+                "platform": ctx.platform,
+                "bot_id": ctx.bot_id,
+                "scope": ctx.scope,
                 "session_id": ctx.session_id,
+                **refs,
                 "event_type": event_type,
+                "intensity": max(scar_w, emotional_w, vulnerability_w) * 100.0,
+                "confidence": max(0.5, min(1.0, getattr(item, "score", 0.5))),
+                "valence_hint": 0.35 if event_type == "warm_memory" else -0.45 if event_type == "scar_touched" else -0.1,
+                "arousal_hint": min(1.0, max(scar_w, emotional_w)),
+                "vulnerability_hint": max(vulnerability_w, 0.6 if event_type == "vulnerable_resonance" else 0.0),
+                "source_rule": event_type,
+                "occurred_at": datetime.fromtimestamp(now, tz=timezone.utc).isoformat(timespec="seconds"),
+                "dedupe_key": f"{ctx.session_id}|{event_key}|{memory.id}|{event_type}",
+                "payload_hash": hashlib.sha256(memory.id.encode("utf-8", errors="ignore")).hexdigest(),
+                "privacy_level": "redacted",
+                "applied_energy_delta": round(energy_delta, 2),
+                "status": "observed",
+                "reason_codes": [event_type, "memory_recall_resonance"],
+            }, producer_plugin="memory_companion")
+            event.update({
+                "id": event["event_id"],
+                "ts": now,
                 "memory_id": memory.id,
                 "energy_delta": round(energy_delta, 2),
                 "mood_hint": mood_hint,
                 "scar_weight": round(scar_w, 3),
                 "emotional_weight": round(emotional_w, 3),
-                "content_preview": clean_text(memory.content, 120),
             })
+            events.append(event)
         if not events:
             return
         queue = self._emotional_event_queue.setdefault(ctx.session_id, [])
         existing_ids = {clean_text(item.get("id"), 80) for item in queue if isinstance(item, dict)}
-        queue.extend(event for event in events if clean_text(event.get("id"), 80) not in existing_ids)
+        fresh_events = [event for event in events if clean_text(event.get("id"), 80) not in existing_ids]
+        queue.extend(fresh_events)
+        for event in fresh_events:
+            await self.store.upsert_emotion_event(event)
         # Trim old events
         queue[:] = [e for e in queue if (now - e.get("ts", 0)) < self._EMOTIONAL_EVENT_TTL]
         if len(queue) > self._EMOTIONAL_EVENT_MAX_PER_SESSION:
@@ -1594,7 +1840,13 @@ class MemoryCompanionService:
             return ""
         return " ".join(hints)
 
-    def _get_cross_window_emotional_state(self) -> dict[str, Any]:
+    def _get_cross_window_emotional_state(
+        self,
+        *,
+        exclude_session_id: str = "",
+        window_seconds: float = 1800.0,
+        limit: int = 5,
+    ) -> dict[str, Any]:
         """Return a summary of recent emotional events across all sessions for the companion plugin."""
         if not self.config.bool("private_companion_bridge.cross_window_emotional_continuity_enabled", False):
             return {
@@ -1605,13 +1857,23 @@ class MemoryCompanionService:
                 "vulnerable_count": 0,
             }
         now = time.time()
-        recent_window = 1800.0
+        recent_window = max(60.0, min(86400.0, float(window_seconds or 1800.0)))
+        excluded = clean_text(exclude_session_id, 220)
         all_events: list[dict[str, Any]] = []
         for session_id, queue in self._emotional_event_queue.items():
+            if excluded and session_id == excluded:
+                continue
             for event in queue:
                 age = now - event.get("ts", 0)
                 if age < recent_window:
-                    all_events.append({**event, "age_seconds": round(age, 0)})
+                    all_events.append({
+                        "event_id": clean_text(event.get("event_id") or event.get("id"), 96),
+                        "session_id": clean_text(event.get("session_id"), 220),
+                        "event_type": clean_text(event.get("event_type"), 48),
+                        "energy_delta": max(-8.0, min(5.0, float(event.get("energy_delta") or 0.0))),
+                        "age_seconds": round(max(0.0, age), 0),
+                        "ts": float(event.get("ts") or 0.0),
+                    })
         if not all_events:
             return {"total": 0, "scar_count": 0, "warm_count": 0, "vulnerable_count": 0}
         all_events.sort(key=lambda e: e.get("ts", 0), reverse=True)
@@ -1620,7 +1882,7 @@ class MemoryCompanionService:
             "scar_count": sum(1 for e in all_events if e.get("event_type") == "scar_touched"),
             "warm_count": sum(1 for e in all_events if e.get("event_type") == "warm_memory"),
             "vulnerable_count": sum(1 for e in all_events if e.get("event_type") == "vulnerable_resonance"),
-            "recent": all_events[:5],
+            "recent": all_events[: max(1, min(20, int(limit or 5)))],
         }
 
     async def _retrieval_cache_key(
@@ -4695,7 +4957,7 @@ class MemoryCompanionService:
             slot_map,
             recent_fact_context=(recent_fact_context if "<recent_fact_context>" in injection else ""),
         )
-        self._detect_and_queue_emotional_events(
+        await self._detect_and_queue_emotional_events(
             ctx, results,
             companion_bot_mood=merged_bot_mood,
             companion_bot_energy=merged_bot_energy,
@@ -4997,7 +5259,7 @@ class MemoryCompanionService:
             slot_map,
             recent_fact_context=(recent_fact_context if "<recent_fact_context>" in injection else ""),
         )
-        self._detect_and_queue_emotional_events(
+        await self._detect_and_queue_emotional_events(
             ctx, results,
             companion_bot_mood=_bot_mood,
             companion_bot_energy=_bot_energy,
@@ -7081,6 +7343,9 @@ class MemoryCompanionService:
             return "uncertain", "low_confidence"
         text = clean_text(query_text or ctx.message_text, 800)
         explicit_memory = self._message_is_contextual_memory_request(text) or self._message_requests_temporal_aggregate(text)
+        companion_cap_reason = self._companion_memory_mention_cap(ctx, explicit_memory=explicit_memory)
+        if companion_cap_reason:
+            return "tone", companion_cap_reason
         short_rest_check = self._message_is_short_rest_check(text)
         metadata = memory.metadata if isinstance(memory.metadata, dict) else {}
         mention_policy = clean_text(metadata.get("mention_policy"), 60)
@@ -7148,6 +7413,23 @@ class MemoryCompanionService:
         if memory.sayability == "indirect" and not explicit_memory:
             return "tone", "indirect_memory"
         return "mention", "direct_relevance"
+
+    @staticmethod
+    def _companion_memory_mention_cap(ctx: SessionContext, *, explicit_memory: bool) -> str:
+        """Return a reason when Companion limits unsolicited memory expression."""
+
+        if explicit_memory or ctx.scope != "private" or not ctx.companion_expression_contract:
+            return ""
+        if ctx.companion_expression_blocker:
+            return "companion_expression:blocker"
+        if ctx.companion_expression_safety_mode != "normal":
+            return f"companion_expression:safety_{ctx.companion_expression_safety_mode}"
+        if ctx.companion_expression_band in {"avoidant", "hurt"}:
+            return f"companion_expression:band_{ctx.companion_expression_band}"
+        mention_capable = {"support", "followup", "shared_ritual"}
+        if not mention_capable.intersection(ctx.companion_expression_allowed_behaviors):
+            return "companion_expression:behavior_cap"
+        return ""
 
     def _memory_age_days(self, memory: MemoryRecord) -> float | None:
         timestamp = clean_text(memory.occurred_at or memory.updated_at or memory.created_at, 80)
@@ -7894,6 +8176,11 @@ class MemoryCompanionService:
         message_id = clean_text(message_id or ctx.message_id, 160)
         if not message_id:
             return False
+        if (
+            ctx.relationship_authority_source == "private_companion.relationship_score"
+            or ctx.companion_expression_contract
+        ):
+            return False
         state = self._get_relationship_phase(ctx)
         recent_ids = state.get("recent_touch_message_ids")
         if not isinstance(recent_ids, list):
@@ -7993,6 +8280,11 @@ class MemoryCompanionService:
 
     def _update_address_evolution(self, ctx: SessionContext, text: str) -> None:
         """Track address evolution in the relationship phase state."""
+        if (
+            ctx.relationship_authority_source == "private_companion.relationship_score"
+            or ctx.companion_expression_contract
+        ):
+            return
         phase = self._detect_address_phase(text)
         if not phase:
             return
@@ -8026,6 +8318,20 @@ class MemoryCompanionService:
                 f"当前对象已明确固定称呼为“{preferred_address}”。需要直接称呼时只使用这一项，"
                 "不必每句都带称呼；关系阶段建议、历史称呼、显示名和旧记忆只作识别资料，"
                 "不能另造或追加亲昵称呼。若对方本轮明确要求改称呼，以本轮最新要求为准。"
+            )
+        if ctx.companion_expression_contract:
+            return ""
+        if ctx.relationship_authority_source == "private_companion.relationship_score":
+            label = clean_text(ctx.companion_relationship_phase_label, 40) or clean_text(
+                ctx.companion_relationship_phase_key,
+                40,
+            )
+            tone = clean_text(ctx.companion_relationship_tone, 160)
+            address = clean_text(ctx.companion_relationship_address_level, 120)
+            return (
+                f"陪伴插件是长期亲密度权威：当前阶段为“{label or '未标注'}”。"
+                f"基础语气按“{tone or '自然、尊重当前节奏'}”，称呼尺度按“{address or '沿用已确认称呼'}”。"
+                "Memory 仅提供记忆触动趋势和相关事实，不得用自身阶段另行升级称呼、语气或权限。"
             )
         state = self._get_relationship_phase(ctx)
         user_address_phase = state.get("current_address_phase", "")

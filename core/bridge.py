@@ -15,6 +15,207 @@ from .profile_api import build_profile_result
 
 LOCAL_TZ = ZoneInfo("Asia/Shanghai")
 
+_COMPANION_RELATIONSHIP_PHASES = {
+    "deeply_distant",
+    "strongly_distant",
+    "distant",
+    "acquaintance",
+    "familiar",
+    "close",
+    "intimate",
+    "deeply_bonded",
+}
+_COMPANION_INTERACTION_BANDS = {
+    "avoidant",
+    "hurt",
+    "relaxed",
+    "lively",
+    "warm",
+    "close",
+    "affectionate",
+}
+_COMPANION_EXPRESSION_CONTRACTS = {"companion_interaction_expression.v1", "companion_interaction_expression.v2"}
+_COMPANION_EXPRESSION_PACING = {"slow", "steady", "bright"}
+_COMPANION_EXPRESSION_DIRECTNESS = {"indirect", "natural", "direct"}
+_COMPANION_EXPRESSION_VALIDATION = {"none", "acknowledge", "support_first"}
+_COMPANION_EXPRESSION_DISCLOSURE = {"none", "light", "allowed"}
+_COMPANION_EXPRESSION_HUMOR = {"off", "light", "playful"}
+_COMPANION_EXPRESSION_TOPIC = {"reply_only", "followup", "shared_topic"}
+_COMPANION_EXPRESSION_BEHAVIORS = {
+    "acknowledge",
+    "brief_reply",
+    "give_space",
+    "reply",
+    "clarify",
+    "light_humor",
+    "followup",
+    "support",
+    "shared_ritual",
+    "affectionate_expression",
+}
+_COMPANION_EXPRESSION_SAFETY_MODES = {
+    "normal",
+    "contact_boundary_passive",
+    "contact_boundary",
+    "p4_blocked",
+}
+_COMPANION_EXPRESSION_BLOCKERS = {"contact_boundary", "p4_safety"}
+_COMPANION_EXPRESSION_REASON_CODES = {
+    "relationship_baseline_retained",
+    "interaction_band_applied",
+    "administrator_override_applied",
+    "owner_role_required",
+    "contact_boundary_passive_reengagement",
+    "p4_warmth_cap_applied",
+    "relationship_tone_applied",
+    "relationship_address_applied",
+    "relationship_followup_cap",
+    "intent_followup_suppressed",
+    "low_energy_expression_cap",
+    "down_mood_expression_cap",
+    "up_mood_expression_lift",
+    "affect_modulation_applied",
+    "relationship_proactive_cap",
+    "interaction_proactive_suppressed",
+    "schedule_proactive_suppressed",
+    "p4_blocked",
+    "contact_boundary",
+}
+
+
+def sanitize_companion_expression_decision(value: Any) -> dict[str, Any]:
+    """Accept only the bounded, request-scoped Companion expression contract."""
+
+    fallback = {"status": "invalid", "read_only": True, "decision": {}}
+    if type(value) is not dict or value.get("contract") not in _COMPANION_EXPRESSION_CONTRACTS:
+        return fallback
+    expression_band = value.get("expression_band")
+    if type(expression_band) is not str or expression_band not in _COMPANION_INTERACTION_BANDS:
+        return fallback
+    allowed_behaviors = value.get("allowed_behaviors")
+    if type(allowed_behaviors) not in {list, tuple} or len(allowed_behaviors) > 12:
+        return fallback
+    if any(type(item) is not str or item not in _COMPANION_EXPRESSION_BEHAVIORS for item in allowed_behaviors):
+        return fallback
+    if len(set(allowed_behaviors)) != len(allowed_behaviors):
+        return fallback
+    safety_mode = value.get("safety_mode")
+    if type(safety_mode) is not str or safety_mode not in _COMPANION_EXPRESSION_SAFETY_MODES:
+        return fallback
+    blocker = value.get("blocker")
+    if blocker is not None and (type(blocker) is not str or blocker not in _COMPANION_EXPRESSION_BLOCKERS):
+        return fallback
+    reason_codes = value.get("reason_codes")
+    if type(reason_codes) not in {list, tuple} or len(reason_codes) > 24:
+        return fallback
+    if any(type(item) is not str or item not in _COMPANION_EXPRESSION_REASON_CODES for item in reason_codes):
+        return fallback
+    if type(value.get("followup")) is not bool:
+        return fallback
+    contract = value.get("contract")
+    dimensions: dict[str, str] = {}
+    if contract == "companion_interaction_expression.v2":
+        dimension_specs = {
+            "pacing": _COMPANION_EXPRESSION_PACING,
+            "directness": _COMPANION_EXPRESSION_DIRECTNESS,
+            "validation_style": _COMPANION_EXPRESSION_VALIDATION,
+            "self_disclosure": _COMPANION_EXPRESSION_DISCLOSURE,
+            "humor_mode": _COMPANION_EXPRESSION_HUMOR,
+            "topic_initiative": _COMPANION_EXPRESSION_TOPIC,
+        }
+        for key, allowed in dimension_specs.items():
+            item = value.get(key)
+            if type(item) is not str or item not in allowed:
+                return fallback
+            dimensions[key] = item
+    return {
+        "status": "accepted",
+        "read_only": True,
+        "decision": {
+            "contract": contract,
+            "expression_band": expression_band,
+            "allowed_behaviors": list(allowed_behaviors),
+            "safety_mode": safety_mode,
+            "blocker": blocker,
+            "reason_codes": list(reason_codes),
+            **dimensions,
+        },
+    }
+
+
+def sanitize_companion_relationship_projection(value: Any) -> dict[str, Any]:
+    fallback = {"status": "invalid", "read_only": True, "projection": {}}
+    if type(value) is not dict:
+        return fallback
+    if value.get("schema_version") != "chat.relationship_projection.v1":
+        return fallback
+    if value.get("authority") != "private_companion.relationship_score" or value.get("read_only") is not True:
+        return fallback
+    phase_key = value.get("phase_key")
+    if type(phase_key) is not str or phase_key not in _COMPANION_RELATIONSHIP_PHASES:
+        return fallback
+    score = value.get("score")
+    if type(score) is not int or not -1200 <= score <= 1200:
+        return fallback
+    soft = value.get("soft_behaviors")
+    if type(soft) is not dict or any(type(item) is not bool for item in soft.values()):
+        return fallback
+    try:
+        proactive_care_limit = int(value.get("proactive_care_limit") or 0)
+    except (TypeError, ValueError):
+        proactive_care_limit = 0
+    projection = {
+        "schema_version": "chat.relationship_projection.v1",
+        "authority": "private_companion.relationship_score",
+        "read_only": True,
+        "score": score,
+        "phase_key": phase_key,
+        "phase_label": clean_text(value.get("phase_label"), 40),
+        "tone": clean_text(value.get("tone"), 160),
+        "address_level": clean_text(value.get("address_level"), 120),
+        "proactive_care_limit": max(0, min(30, proactive_care_limit)),
+        "soft_behaviors": {
+            key: bool(soft.get(key, False))
+            for key in (
+                "allow_playful_jokes",
+                "allow_followup",
+                "allow_memory_mention",
+                "allow_daily_care",
+            )
+        },
+    }
+    relationship_mode = value.get("relationship_mode")
+    if relationship_mode in {"normal", "owner_exclusive"}:
+        projection["relationship_mode"] = relationship_mode
+    current_interaction = value.get("current_interaction")
+    if type(current_interaction) is dict:
+        expression_band = current_interaction.get("expression_band")
+        if type(expression_band) is str and expression_band in _COMPANION_INTERACTION_BANDS:
+            interaction_projection = {
+                "expression_band": expression_band,
+                "label": clean_text(current_interaction.get("label"), 40),
+                "source": clean_text(current_interaction.get("source"), 40),
+                "reason": clean_text(current_interaction.get("reason"), 120),
+                "manual_override": current_interaction.get("manual_override") is True,
+            }
+            dynamics_version = current_interaction.get("dynamics_version")
+            recovery_band = current_interaction.get("recovery_band")
+            expires_at = current_interaction.get("expires_at")
+            projection_revision = current_interaction.get("projection_revision")
+            if dynamics_version == "interaction_dynamics.v1" and recovery_band in {"steady", "recovering", "reinforced"}:
+                if type(expires_at) not in {int, float} or type(expires_at) is bool:
+                    return fallback
+                if type(projection_revision) is not int or not 1 <= projection_revision <= 1000000:
+                    return fallback
+                interaction_projection.update({
+                    "dynamics_version": dynamics_version,
+                    "recovery_band": recovery_band,
+                    "expires_at": max(0.0, min(10**12, float(expires_at))),
+                    "projection_revision": projection_revision,
+                })
+            projection["current_interaction"] = interaction_projection
+    return {"status": "accepted", "read_only": True, "projection": projection}
+
 
 def _local_time_label(value: Any) -> str:
     text = clean_text(value, 80)
@@ -40,6 +241,10 @@ class MemoryCompanionBridge:
     def __init__(self, plugin: Any):
         self._plugin = plugin
         self._capability_cache = CapabilityCache()
+
+    def consume_relationship_projection(self, projection: Any) -> dict[str, Any]:
+        """Validate a read-only Companion relationship projection without persisting it."""
+        return sanitize_companion_relationship_projection(projection)
 
     async def record_event(
         self,
@@ -313,6 +518,86 @@ class MemoryCompanionBridge:
             "state": "ready" if result.get("state") in (None, "ready") else result.get("state"),
             "degraded": bool(result.get("degraded", False)), "pending": bool(result.get("pending", False)),
             "items": safe_items,
+        }
+
+    async def read_user_memory_summary(
+        self,
+        user_id: str,
+        *,
+        session_id: str = "",
+        limit: int = 6,
+    ) -> dict[str, Any]:
+        """Read a strict, exact-user Memory summary without exposing memory text."""
+
+        identity = clean_text(user_id, 120)
+        safe_session = clean_text(session_id, 200)
+        base = {
+            "contract": "memory.user_memory_summary.v1",
+            "ok": False,
+            "read_only": True,
+            "state": "degraded",
+            "degraded": True,
+            "pending": True,
+            "user_id": identity,
+            "session_id": safe_session,
+            "counts": {"profile": 0, "preference": 0, "relationship": 0, "private_conversation": 0, "other": 0, "total": 0},
+            "summaries": [],
+            "workspace": {"kind": "memory_user_workspace", "route_hint": "user_memory", "user_id": identity},
+        }
+        if not identity:
+            return {**base, "error_code": "missing_user_id"}
+        try:
+            getter = getattr(self._plugin, "read_user_memory_summary", None)
+        except Exception:
+            getter = None
+        if not callable(getter):
+            return {**base, "error_code": "bridge_method_unavailable"}
+        try:
+            result = await getter(identity, session_id=safe_session, limit=limit)
+        except Exception:
+            return {**base, "error_code": "bridge_exception"}
+        if not isinstance(result, dict) or result.get("contract") != base["contract"]:
+            return {**base, "error_code": "invalid_bridge_response"}
+
+        counts = dict(base["counts"])
+        raw_counts = result.get("counts") if isinstance(result.get("counts"), dict) else {}
+        for key in counts:
+            try:
+                counts[key] = max(0, int(raw_counts.get(key, 0)))
+            except (TypeError, ValueError, OverflowError):
+                counts[key] = 0
+        summaries: list[dict[str, Any]] = []
+        for item in result.get("summaries", []) if isinstance(result.get("summaries"), list) else []:
+            if not isinstance(item, dict):
+                continue
+            category = clean_text(item.get("category"), 40)
+            if category not in {"profile", "preference", "relationship", "private_conversation", "other"}:
+                continue
+            summaries.append(
+                {
+                    "category": category,
+                    "memory_type": clean_text(item.get("memory_type"), 80),
+                    "occurred_at": clean_text(item.get("occurred_at"), 80),
+                    "summary": clean_text(item.get("summary"), 100),
+                    "content_redacted": True,
+                    "truncated": True,
+                }
+            )
+            if len(summaries) >= 8:
+                break
+        state = clean_text(result.get("state"), 40)
+        return {
+            **base,
+            "ok": bool(result.get("ok")) and state == "ready",
+            "state": "ready" if state == "ready" else "degraded",
+            "degraded": state != "ready" or bool(result.get("degraded", False)),
+            "pending": state != "ready" or bool(result.get("pending", False)),
+            "user_id": identity,
+            "session_id": safe_session,
+            "counts": counts,
+            "summaries": summaries,
+            "workspace": base["workspace"],
+            **({"error_code": clean_text(result.get("error_code"), 80)} if state != "ready" and clean_text(result.get("error_code"), 80) else {}),
         }
 
     async def search_bot_personal_profile(self, query: str = "", *, limit: int = 10) -> dict[str, Any]:
@@ -848,8 +1133,87 @@ class MemoryCompanionBridge:
         return await self._plugin.store.update_memory_visibility(memory_id, visibility)
 
     def get_emotional_events(self, *, session_id: str = "", limit: int = 5) -> list[dict[str, Any]]:
-        """Retrieve pending emotional drift events for the companion plugin."""
+        """Legacy read-and-remove compatibility path; new consumers use list/ack."""
         return self._plugin.bridge_get_emotional_events(session_id=session_id, limit=limit)
+
+    async def list_emotion_events(
+        self,
+        *,
+        consumer_id: str,
+        cursor: str = "",
+        session_id: str = "",
+        exclude_session_id: str = "",
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """List redacted pending afterglow events without consuming them."""
+        return await self._plugin.store.list_emotion_event_deliveries(
+            consumer_id=consumer_id,
+            cursor=cursor,
+            session_id=session_id,
+            exclude_session_id=exclude_session_id,
+            limit=limit,
+        )
+
+    async def ack_emotion_events(
+        self,
+        event_refs: list[dict[str, Any]],
+        *,
+        consumer_id: str,
+    ) -> dict[str, Any]:
+        """Acknowledge only events durably applied by the named consumer."""
+        return await self._plugin.store.ack_emotion_event_deliveries(
+            consumer_id=consumer_id,
+            event_refs=event_refs,
+        )
+
+    async def record_emotion_event(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Persist one redacted event revision outside normal memory retrieval."""
+        return await self._plugin.store.upsert_emotion_event(event)
+
+    async def revise_emotion_event(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Persist a later revision of an existing event."""
+        return await self._plugin.store.upsert_emotion_event(event)
+
+    async def get_emotion_trace(self, trace_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        return await self._plugin.store.get_emotion_trace(trace_id, limit=limit)
+
+    async def get_emotion_trace_diagnostic(
+        self,
+        trace_id: str,
+        requester_context: dict[str, Any],
+        *,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        context = requester_context if type(requester_context) is dict else {}
+        if context.get("is_admin") is not True:
+            return {"state": "forbidden", "read_only": True, "items": [], "error_code": "admin_required"}
+        items = await self._plugin.store.get_emotion_trace_diagnostic(
+            trace_id,
+            bot_id=clean_text(context.get("bot_id"), 160),
+            scope=clean_text(context.get("scope"), 24),
+            session_id=clean_text(context.get("session_id"), 220),
+            limit=max(1, min(100, int(limit or 100))),
+        )
+        return {"state": "ready", "read_only": True, "items": items}
+
+    async def get_emotion_trace_summary(
+        self,
+        requester_context: dict[str, Any],
+        *,
+        cursor: str = "",
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        context = requester_context if type(requester_context) is dict else {}
+        if context.get("is_admin") is not True:
+            return {"state": "forbidden", "read_only": True, "items": [], "next_cursor": "", "error_code": "admin_required"}
+        result = await self._plugin.store.get_emotion_trace_summary(
+            bot_id=clean_text(context.get("bot_id"), 160),
+            scope=clean_text(context.get("scope"), 24),
+            session_id=clean_text(context.get("session_id"), 220),
+            cursor=clean_text(cursor, 20),
+            limit=max(1, min(100, int(limit or 20))),
+        )
+        return {"state": "ready", "read_only": True, **result}
 
     async def search_open_loops(self, *, session_id: str = "", limit: int = 3) -> list[dict[str, Any]]:
         """Search for unresolved open-loop / promise memories for proactive companionship."""
@@ -941,7 +1305,13 @@ class MemoryCompanionBridge:
             projection["touch_count"] = touch_count
         return projection
 
-    def get_recent_emotional_state(self) -> dict[str, Any]:
+    def get_recent_emotional_state(
+        self,
+        *,
+        exclude_session_id: str = "",
+        window_seconds: float = 1800.0,
+        limit: int = 5,
+    ) -> dict[str, Any]:
         """Return a summary of recent emotional events across ALL sessions.
 
         This provides cross-window emotional continuity for the companion plugin:
@@ -951,7 +1321,11 @@ class MemoryCompanionBridge:
         getter = getattr(self._plugin, "_get_cross_window_emotional_state", None)
         if not callable(getter):
             return {"total": 0, "scar_count": 0, "warm_count": 0, "vulnerable_count": 0}
-        return getter()
+        return getter(
+            exclude_session_id=exclude_session_id,
+            window_seconds=window_seconds,
+            limit=limit,
+        )
 
     def _entity(self, payload: dict[str, Any]) -> EntityRef:
         return EntityRef(
